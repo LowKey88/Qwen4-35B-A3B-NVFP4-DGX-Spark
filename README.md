@@ -35,7 +35,9 @@ Measured on day one of the Qwen4 release (4 Dec 2026). Going from the official F
 
 One DGX Spark, port `8888`, **500** completion tokens, thinking off, concurrency **1 / 2 / 3 / 4 / 6 / 8** (`bench_decode.py`).
 
-![Decode benchmark: Qwen4-35B-A3B-NVFP4 on one DGX Spark](benchmark.png)
+![Decode benchmark: Qwen4-35B-A3B-NVFP4 on one DGX Spark, current recipe with FP8 draft head](benchmark.png)
+
+The chart shows the current default (MTP 2 + FP8 draft head). The tables below keep each step of the tuning history.
 
 | Load | TTFT | Aggregate (tok/s) | Per-stream (tok/s) |
 |:---:|---:|---:|---:|
