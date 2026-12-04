@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Start Qwen4-35B-A3B-NVFP4 on one NVIDIA DGX Spark (GB10 / SM121) with vLLM.
+# Override any setting with env vars, e.g.  PORT=8000 MAX_MODEL_LEN=262144 ./start.sh
+set -euo pipefail
+
+IMAGE="${IMAGE:-vllm/vllm-openai:qwen4-arm64-cu132}"
+MODEL_ID="${MODEL_ID:-local-inference-lab/Qwen4-35B-A3B-NVFP4}"
+MODEL_DIR="${MODEL_DIR:-$HOME/models/Qwen4-35B-A3B-NVFP4}"
+NAME="${NAME:-qwen4}"
+PORT="${PORT:-8888}"
+SERVED_NAME="${SERVED_NAME:-qwen4-35b-a3b}"
+GPU_UTIL="${GPU_UTIL:-0.68}"
+MAX_MODEL_LEN="${MAX_MODEL_LEN:-131072}"
+MAX_NUM_SEQS="${MAX_NUM_SEQS:-16}"
+MTP_TOKENS="${MTP_TOKENS:-2}"
+CACHE_DIR="${CACHE_DIR:-$HOME/.cache/qwen4-vllm}"   # keeps FlashInfer JIT + autotune across restarts
+API_KEY="${VLLM_API_KEY:-}"                          # optional; set to require a Bearer key
+
+if [ ! -f "$MODEL_DIR/config.json" ]; then
+  echo "Downloading $MODEL_ID to $MODEL_DIR (~43 GB) ..."
+  command -v hf >/dev/null || { echo "Install the Hugging Face CLI first: pip install -U huggingface_hub"; exit 1; }
+  hf download "$MODEL_ID" --local-dir "$MODEL_DIR"
+fi
+
+mkdir -p "$CACHE_DIR"
+docker rm -f "$NAME" >/dev/null 2>&1 || true
+
+KEY_ENV=()
+[ -n "$API_KEY" ] && KEY_ENV=(-e "VLLM_API_KEY=$API_KEY")
+
+docker run -d --name "$NAME" --gpus all --ipc=host --network host --restart unless-stopped \
+  --log-opt max-size=50m --log-opt max-file=3 \
+  -v "$MODEL_DIR":/models/qwen4:ro -v "$CACHE_DIR":/root/.cache \
+  -e VLLM_USE_RUST_FRONTEND=1 "${KEY_ENV[@]}" \
+  "$IMAGE" /models/qwen4 \
+  --served-model-name "$SERVED_NAME" --host 0.0.0.0 --port "$PORT" \
+  --trust-remote-code --enable-prefix-caching --tensor-parallel-size 1 \
+  --gpu-memory-utilization "$GPU_UTIL" --max-model-len "$MAX_MODEL_LEN" --max-num-seqs "$MAX_NUM_SEQS" \
+  --kv-cache-dtype fp8 --attention-config.indexer_kv_dtype fp8 \
+  --enable-auto-tool-choice --tool-call-parser qwen4 --reasoning-parser qwen4 \
+  --speculative-config "{\"method\":\"mtp\",\"num_speculative_tokens\":$MTP_TOKENS,\"index_share_for_mtp_iteration\":true}" \
+  >/dev/null
+
+echo "Container $NAME started. Waiting for the API on :$PORT (first start ~5 min, later ~3.5 min) ..."
+AUTH=(); [ -n "$API_KEY" ] && AUTH=(-H "Authorization: Bearer $API_KEY")
+for _ in $(seq 1 90); do
+  sleep 10
+  if curl -sf -m 3 "${AUTH[@]}" "http://127.0.0.1:$PORT/v1/models" >/dev/null; then
+    echo "Ready: http://$(hostname -I | awk '{print $1}'):$PORT/v1  (model: $SERVED_NAME)"
+    exit 0
+  fi
+  if [ "$(docker inspect -f '{{.RestartCount}}' "$NAME" 2>/dev/null || echo 0)" != 0 ]; then
+    echo "Engine failed to start. Last errors:"; docker logs "$NAME" 2>&1 | grep -iE "error" | tail -5
+    exit 1
+  fi
+done
+echo "Timed out waiting. Check: docker logs -f $NAME"; exit 1
