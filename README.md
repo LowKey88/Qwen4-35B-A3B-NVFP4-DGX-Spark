@@ -5,7 +5,7 @@
 [![vLLM](https://img.shields.io/badge/vLLM-qwen4--arm64--cu132-5B8DEF)](https://hub.docker.com/r/vllm/vllm-openai/tags?name=qwen4)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
-A tested vLLM recipe for **Qwen4-35B-A3B** on **one NVIDIA DGX Spark (GB10)**: NVFP4 MoE experts, MXFP8 attention, FP8 KV cache, MTP speculative decoding, 128K context, tool calling and vision.
+A tested vLLM recipe for **Qwen4-35B-A3B** on **one NVIDIA DGX Spark (GB10)**: NVFP4 MoE experts, MXFP8 attention, FP8 KV cache, MTP speculative decoding, 256K context, tool calling and vision.
 
 Measured on day one of the Qwen4 release (4 Dec 2026). Going from the official FP8 checkpoint to the NVFP4 checkpoint with 2 MTP draft tokens took single-stream decode from **27 → 47–53 tok/s** on the same box.
 
@@ -22,7 +22,7 @@ Measured on day one of the Qwen4 release (4 Dec 2026). Going from the official F
 | **Attention / DeltaNet** | MXFP8 |
 | **KV cache** | FP8 (`--kv-cache-dtype fp8`, indexer KV FP8) |
 | **Speculative decoding** | MTP, **2** draft tokens |
-| **Context window** | 131,072 tokens (1.44M KV tokens total, ~11 full-length requests) |
+| **Context window** | 262,144 tokens (1.65M KV tokens total, ~6 full-length requests) |
 | **API** | OpenAI-compatible `/v1/chat/completions`, `/v1/models` |
 | **Tool use** | `qwen4` tool-call parser, auto tool choice |
 | **Reasoning** | `qwen4` reasoning parser, `reasoning_effort` none / low / high / xhigh |
@@ -80,6 +80,7 @@ Unique prompt per run so the prefix cache cannot help, 1 output token (`bench_pr
 | 26K | 4.76 s | 5,520 |
 | 52K | 9.43 s | 5,566 |
 | 96K | 17.95 s | 5,352 |
+| 160K | 30.3 s | 5,285 |
 
 Prefill stays flat at ~5,300–5,900 tok/s up to 96K tokens. The first request at a new prompt length can be slower once while kernels compile. In agent use, follow-up turns reuse the prefix cache and only prefill the new text.
 
@@ -135,7 +136,7 @@ All settings are environment variables in `start.sh`:
 | `PORT` | `8888` | API port |
 | `MODEL_DIR` | `~/models/Qwen4-35B-A3B-NVFP4` | where the weights live |
 | `GPU_UTIL` | `0.68` | `--gpu-memory-utilization` |
-| `MAX_MODEL_LEN` | `131072` | context per request |
+| `MAX_MODEL_LEN` | `262144` | context per request |
 | `MAX_NUM_SEQS` | `16` | max concurrent sequences |
 | `MTP_TOKENS` | `2` | MTP draft tokens |
 | `ASYNC_DEPTH` | `3` | `--async-scheduling-depth` |
@@ -161,7 +162,7 @@ Use `reasoning_effort` `low` / `high` for thinking. Without it the model thinks 
 
 - **NVFP4 KV cache does not start on GB10.** `--kv-cache-dtype nvfp4` fails with `QSA NVFP4 on SM12x requires cake_qsa_nvfp4 kernel sources`. Use FP8 KV.
 - **`flashinfer_cutlass` MoE rejects the official FP8 checkpoint.** It does not support the 128×128 block-scaled FP8 weights. If you stay on FP8, `--moe-backend marlin` is the best option measured here.
-- **262K context at `--gpu-memory-utilization 0.55` leaves no KV room.** Use `0.68` with 128K, or raise it if nothing else runs on the Spark.
+- **262K context needs the NVFP4 weights.** With the 57 GB FP8 checkpoint at `--gpu-memory-utilization 0.55` there was no KV room. NVFP4 at `0.68` gives 1.65M KV tokens, enough for ~6 full 262K requests.
 - **Prefix caching matters for agents.** Agent traffic is mostly long prompts with short answers. `--enable-prefix-caching` is on.
 - **Language drift.** On very short prompts the model sometimes answers in Indonesian instead of Malay. Pin the language in the system prompt.
 - **Sampling.** Qwen's recommended non-thinking settings work well: `temperature 0.7, top_p 0.8, top_k 20, presence_penalty 1.5`.

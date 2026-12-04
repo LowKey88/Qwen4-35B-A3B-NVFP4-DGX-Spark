@@ -10,7 +10,7 @@ NAME="${NAME:-qwen4}"
 PORT="${PORT:-8888}"
 SERVED_NAME="${SERVED_NAME:-qwen4-35b-a3b}"
 GPU_UTIL="${GPU_UTIL:-0.68}"
-MAX_MODEL_LEN="${MAX_MODEL_LEN:-131072}"
+MAX_MODEL_LEN="${MAX_MODEL_LEN:-262144}"
 MAX_NUM_SEQS="${MAX_NUM_SEQS:-16}"
 MTP_TOKENS="${MTP_TOKENS:-2}"
 ASYNC_DEPTH="${ASYNC_DEPTH:-3}"                     # steps in flight; 3 = +24% aggregate at 8 streams
