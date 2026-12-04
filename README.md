@@ -48,6 +48,17 @@ One DGX Spark, port `8888`, **500** completion tokens, thinking off, concurrency
 
 Numbers move ±10–15% between runs because MTP acceptance depends on the text. Treat ×6 and ×8 as the same plateau (~200 tok/s).
 
+### Code generation
+
+Five coding prompts (Python, Bash, TypeScript, Go, refactor), 600 tokens each, temperature 0.2, single stream (`bench_code.py`):
+
+| Workload | Decode (tok/s) | MTP mean acceptance |
+|---|---:|---:|
+| Prose (English) | ~52 | ~1.8–1.9 tokens/step |
+| **Code** | **~65** (64.3–65.8) | **~2.5** tokens/step |
+
+Code is more predictable, so the MTP drafter is right far more often (per-position acceptance ~0.93 / ~0.55 vs ~0.65 / ~0.20 for prose). For a coding-only server, `MTP_TOKENS=3` may be worth testing.
+
 ### Prefill (cold)
 
 Unique prompt per run so the prefix cache cannot help, 1 output token (`bench_prefill.py`).
@@ -158,6 +169,8 @@ Use `reasoning_effort` `low` / `high` for thinking. Without it the model thinks 
 | `smoke_test.py` | chat, tool call, thinking and vision checks |
 | `bench_decode.py` | decode benchmark at several concurrency levels |
 | `bench_prefill.py` | cold prefill benchmark (2K–120K tokens) |
+| `bench_code.py` | decode speed on coding prompts |
+| `demo.mp4` | 31 s demo: real-time answer + charts |
 | `benchmark.png`, `prefill.png` | charts of the results above |
 
 ---
