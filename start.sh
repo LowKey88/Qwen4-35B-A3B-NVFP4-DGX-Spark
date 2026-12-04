@@ -43,7 +43,7 @@ docker run -d --name "$NAME" --gpus all --ipc=host --network host --restart unle
   -e VLLM_USE_RUST_FRONTEND=1 "${KEY_ENV[@]}" "${CJK_MOUNT[@]}" \
   "$IMAGE" /models/qwen4 \
   --served-model-name "$SERVED_NAME" --host 0.0.0.0 --port "$PORT" \
-  --trust-remote-code --enable-prefix-caching --tensor-parallel-size 1 \
+  --trust-remote-code --enable-prefix-caching --enable-prompt-tokens-details --tensor-parallel-size 1 \
   --gpu-memory-utilization "$GPU_UTIL" --max-model-len "$MAX_MODEL_LEN" --max-num-seqs "$MAX_NUM_SEQS" --async-scheduling-depth "$ASYNC_DEPTH" \
   --kv-cache-dtype fp8 --attention-config.indexer_kv_dtype fp8 \
   --enable-auto-tool-choice --tool-call-parser qwen4 --reasoning-parser qwen4 \
