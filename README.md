@@ -7,7 +7,7 @@
 
 A tested vLLM recipe for **Qwen4-35B-A3B** on **one NVIDIA DGX Spark (GB10)**: NVFP4 MoE experts, MXFP8 attention, FP8 KV cache, MTP speculative decoding, 256K context, tool calling and vision.
 
-Measured on day one of the Qwen4 release (4 Dec 2026). Going from the official FP8 checkpoint to the NVFP4 checkpoint with 2 MTP draft tokens took single-stream decode from **27 → 47–53 tok/s** on the same box.
+Measured on day one of the Qwen4 release (4 Dec 2026). Going from the official FP8 checkpoint to the NVFP4 checkpoint with 2 MTP draft tokens took single-stream decode from **27 → 47–53 tok/s**, and an FP8 draft head then took it to **~66 tok/s (code ~78)** on the same box.
 
 ---
 
@@ -54,6 +54,17 @@ With `--async-scheduling-depth 3` (now the default in `start.sh`):
 | ×4 | 263 ms | **153.1** | 40.2 |
 | ×8 | 257 ms | **242.4** (+24%) | 31.2 |
 
+With an **FP8 copy of the MTP draft LM head** (`draft_lm_head_quantization: fp8`, now the default via `DRAFT_HEAD_FP8=1`; idea from [prestonlogan](https://github.com/prestonlogan/Qwen4-35B-Single-DGX-Spark)):
+
+| Load | TTFT | Aggregate (tok/s) | Per-stream (tok/s) |
+|:---:|---:|---:|---:|
+| ×1 | 110 ms | **65.2** (+25%) | 66.2 |
+| ×2 | 220 ms | **101.3** | 55.0 |
+| ×4 | 202 ms | **164.6** | 43.2 |
+| ×8 | 366 ms | **253.2** | 33.4 |
+
+Same-session A/B on the same server, MTP 2: draft head BF16 → FP8 took prose ×1 from 52.4 to 66.4 tok/s and live code from ~62 to ~78 tok/s, with mean acceptance length unchanged (2.37 → 2.41). The draft head is a full-vocabulary matmul run on every draft step; halving its bytes is what the speed comes from. Speculative decoding verifies every token with the BF16 target model, so output quality does not depend on the draft head. MTP 3 with the FP8 head was slower (×1 59, code ~74). Cold prefill is unchanged (~5,600 tok/s at 9K).
+
 Single-stream speed is unchanged; the gain is at higher concurrency, where the GPU no longer waits for the scheduler between steps. Numbers move ±10–15% between runs because MTP acceptance depends on the text.
 
 ### Code generation
@@ -93,7 +104,8 @@ Same Spark, same prompts (a shorter Malay prompt set, so absolute numbers are a 
 | Official FP8 · MoE `auto` (Triton FP8) · MTP 3 | 27 | 62 | 99 |
 | Official FP8 · `--moe-backend flashinfer_cutlass` | fails to start (see Notes) | | |
 | Official FP8 · `--moe-backend marlin` · MTP 3 | 28 | 91 | 133 |
-| **NVFP4 · MoE `auto` · MTP 2** | **47** | **104** | **153** |
+| NVFP4 · MoE `auto` · MTP 2 | 47 | 104 | 153 |
+| **NVFP4 · MTP 2 · FP8 draft head** | **~78** | | |
 
 1. **NVFP4 experts.** Decode on GB10 is memory-bandwidth bound (~273 GB/s). NVFP4 experts halve the bytes read per token compared with FP8. This gave the single-stream jump.
 2. **MTP 2, not 3.** Measured per-position acceptance was about 0.65 / 0.20 / 0.04. The third draft token is almost never accepted, so it only costs time.
@@ -139,6 +151,7 @@ All settings are environment variables in `start.sh`:
 | `MAX_MODEL_LEN` | `262144` | context per request |
 | `MAX_NUM_SEQS` | `16` | max concurrent sequences |
 | `MTP_TOKENS` | `2` | MTP draft tokens |
+| `DRAFT_HEAD_FP8` | `1` | FP8 copy of the MTP draft LM head (+25% single-stream); `0` = BF16 head |
 | `ASYNC_DEPTH` | `3` | `--async-scheduling-depth` |
 | `ENGRAM_DISK` | `0` | `1` = keep the 20.5 GB n-gram (Engram) table on SSD (trick from [tonyd2wild](https://github.com/tonyd2wild/Qwen4-35B-A3B-DGX-Spark)): KV 1.70M → 4.2M tokens and ~32 GiB freed, but cold prefill ~5,600 → ~4,200 tok/s and decode −4%. Use it when the Spark also runs other models |
 | `BLOCK_CJK` | `0` | `1` = never output Chinese/Japanese/Korean characters |
@@ -194,6 +207,8 @@ Use `reasoning_effort` `low` / `high` for thinking. Without it the model thinks 
 - [Qwen team](https://huggingface.co/Qwen) for Qwen4-35B-A3B
 - [local-inference-lab](https://huggingface.co/local-inference-lab) for the NVFP4 checkpoint
 - [vLLM](https://github.com/vllm-project/vllm) for the `qwen4` image
+- [prestonlogan](https://github.com/prestonlogan/Qwen4-35B-Single-DGX-Spark) for the FP8 MTP draft head idea
+- [tonyd2wild](https://github.com/tonyd2wild/Qwen4-35B-A3B-DGX-Spark) for the Engram-on-SSD option
 - Recipe layout inspired by [MiaAI-Lab](https://github.com/MiaAI-Lab)'s DGX Spark recipes
 
 Tested and maintained by **Hisyam Nasir**. Benchmarks are from one DGX Spark at home; your numbers may differ.
