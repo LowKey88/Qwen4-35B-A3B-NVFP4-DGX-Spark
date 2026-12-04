@@ -48,6 +48,22 @@ One DGX Spark, port `8888`, **500** completion tokens, thinking off, concurrency
 
 Numbers move ±10–15% between runs because MTP acceptance depends on the text. Treat ×6 and ×8 as the same plateau (~200 tok/s).
 
+### Prefill (cold)
+
+Unique prompt per run so the prefix cache cannot help, 1 output token (`bench_prefill.py`).
+
+![Cold prefill: Qwen4-35B-A3B-NVFP4 on one DGX Spark](prefill.png)
+
+| Prompt | TTFT | Prefill (tok/s) |
+|---:|---:|---:|
+| 1.7K | 0.29 s | 5,916 |
+| 9.7K | 1.70 s | 5,700 |
+| 26K | 4.76 s | 5,520 |
+| 52K | 9.43 s | 5,566 |
+| 96K | 17.95 s | 5,352 |
+
+Prefill stays flat at ~5,300–5,900 tok/s up to 96K tokens. The first request at a new prompt length can be slower once while kernels compile. In agent use, follow-up turns reuse the prefix cache and only prefill the new text.
+
 ### What made the difference
 
 Same Spark, same prompts (a shorter Malay prompt set, so absolute numbers are a little lower than the table above):
@@ -141,7 +157,8 @@ Use `reasoning_effort` `low` / `high` for thinking. Without it the model thinks 
 | `stop.sh` | stop and remove the container |
 | `smoke_test.py` | chat, tool call, thinking and vision checks |
 | `bench_decode.py` | decode benchmark at several concurrency levels |
-| `benchmark.png` | chart of the results above |
+| `bench_prefill.py` | cold prefill benchmark (2K–120K tokens) |
+| `benchmark.png`, `prefill.png` | charts of the results above |
 
 ---
 
