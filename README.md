@@ -183,7 +183,7 @@ Use `reasoning_effort` `low` / `high` for thinking. Without it the model thinks 
 | `bench_decode.py` | decode benchmark at several concurrency levels |
 | `bench_prefill.py` | cold prefill benchmark (2K–120K tokens) |
 | `bench_code.py` | decode speed on coding prompts |
-| `demo.mp4` | 30 s demo with music: real-time coding answer + charts |
+| `demo.mp4` | 30 s demo with music: real-time chat and coding answers + charts |
 | `benchmark.png`, `prefill.png` | charts of the results above |
 
 ---
