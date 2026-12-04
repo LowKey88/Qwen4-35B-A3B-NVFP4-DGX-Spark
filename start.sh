@@ -13,6 +13,7 @@ GPU_UTIL="${GPU_UTIL:-0.68}"
 MAX_MODEL_LEN="${MAX_MODEL_LEN:-131072}"
 MAX_NUM_SEQS="${MAX_NUM_SEQS:-16}"
 MTP_TOKENS="${MTP_TOKENS:-2}"
+ASYNC_DEPTH="${ASYNC_DEPTH:-3}"                     # steps in flight; 3 = +24% aggregate at 8 streams
 CACHE_DIR="${CACHE_DIR:-$HOME/.cache/qwen4-vllm}"   # keeps FlashInfer JIT + autotune across restarts
 API_KEY="${VLLM_API_KEY:-}"                          # optional; set to require a Bearer key
 
@@ -35,7 +36,7 @@ docker run -d --name "$NAME" --gpus all --ipc=host --network host --restart unle
   "$IMAGE" /models/qwen4 \
   --served-model-name "$SERVED_NAME" --host 0.0.0.0 --port "$PORT" \
   --trust-remote-code --enable-prefix-caching --tensor-parallel-size 1 \
-  --gpu-memory-utilization "$GPU_UTIL" --max-model-len "$MAX_MODEL_LEN" --max-num-seqs "$MAX_NUM_SEQS" \
+  --gpu-memory-utilization "$GPU_UTIL" --max-model-len "$MAX_MODEL_LEN" --max-num-seqs "$MAX_NUM_SEQS" --async-scheduling-depth "$ASYNC_DEPTH" \
   --kv-cache-dtype fp8 --attention-config.indexer_kv_dtype fp8 \
   --enable-auto-tool-choice --tool-call-parser qwen4 --reasoning-parser qwen4 \
   --speculative-config "{\"method\":\"mtp\",\"num_speculative_tokens\":$MTP_TOKENS,\"index_share_for_mtp_iteration\":true}" \

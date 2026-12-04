@@ -46,7 +46,15 @@ One DGX Spark, port `8888`, **500** completion tokens, thinking off, concurrency
 | ×6 | 238 ms | **203.2** | 35.1 |
 | ×8 | 330 ms | **196.1** | 26.0 |
 
-Numbers move ±10–15% between runs because MTP acceptance depends on the text. Treat ×6 and ×8 as the same plateau (~200 tok/s).
+With `--async-scheduling-depth 3` (now the default in `start.sh`):
+
+| Load | TTFT | Aggregate (tok/s) | Per-stream (tok/s) |
+|:---:|---:|---:|---:|
+| ×1 | 111 ms | **53.0** | 53.6 |
+| ×4 | 263 ms | **153.1** | 40.2 |
+| ×8 | 257 ms | **242.4** (+24%) | 31.2 |
+
+Single-stream speed is unchanged; the gain is at higher concurrency, where the GPU no longer waits for the scheduler between steps. Numbers move ±10–15% between runs because MTP acceptance depends on the text.
 
 ### Code generation
 
@@ -130,6 +138,7 @@ All settings are environment variables in `start.sh`:
 | `MAX_MODEL_LEN` | `131072` | context per request |
 | `MAX_NUM_SEQS` | `16` | max concurrent sequences |
 | `MTP_TOKENS` | `2` | MTP draft tokens |
+| `ASYNC_DEPTH` | `3` | `--async-scheduling-depth` |
 | `VLLM_API_KEY` | (empty) | set it to require a Bearer key |
 | `SERVED_NAME` | `qwen4-35b-a3b` | model name in the API |
 
@@ -156,6 +165,7 @@ Use `reasoning_effort` `low` / `high` for thinking. Without it the model thinks 
 - **Prefix caching matters for agents.** Agent traffic is mostly long prompts with short answers. `--enable-prefix-caching` is on.
 - **Language drift.** On very short prompts the model sometimes answers in Indonesian instead of Malay. Pin the language in the system prompt.
 - **Sampling.** Qwen's recommended non-thinking settings work well: `temperature 0.7, top_p 0.8, top_k 20, presence_penalty 1.5`.
+- **DFlash2 drafter is not usable in vLLM yet.** `RadixArk/Qwen4-35B-A3B-Dflash2` fails with `Qwen4Exp speculative decoding supports only its native MTP checkpoint and linear n-gram proposers`. SGLang (RadixArk day-0 branch) and a patched TensorFold build support it.
 - **Day-one image.** `qwen4-arm64-cu132` is a release-day image; expect faster kernels for GB10 in later vLLM releases.
 
 ---
