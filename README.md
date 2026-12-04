@@ -140,6 +140,7 @@ All settings are environment variables in `start.sh`:
 | `MAX_NUM_SEQS` | `16` | max concurrent sequences |
 | `MTP_TOKENS` | `2` | MTP draft tokens |
 | `ASYNC_DEPTH` | `3` | `--async-scheduling-depth` |
+| `BLOCK_CJK` | `0` | `1` = never output Chinese/Japanese/Korean characters |
 | `VLLM_API_KEY` | (empty) | set it to require a Bearer key |
 | `SERVED_NAME` | `qwen4-35b-a3b` | model name in the API |
 
@@ -164,7 +165,7 @@ Use `reasoning_effort` `low` / `high` for thinking. Without it the model thinks 
 - **`flashinfer_cutlass` MoE rejects the official FP8 checkpoint.** It does not support the 128×128 block-scaled FP8 weights. If you stay on FP8, `--moe-backend marlin` is the best option measured here.
 - **262K context needs the NVFP4 weights.** With the 57 GB FP8 checkpoint at `--gpu-memory-utilization 0.55` there was no KV room. NVFP4 at `0.68` gives 1.65M KV tokens, enough for ~6 full 262K requests.
 - **Prefix caching matters for agents.** Agent traffic is mostly long prompts with short answers. `--enable-prefix-caching` is on.
-- **Language drift.** On very short prompts the model sometimes answers in Indonesian instead of Malay. Pin the language in the system prompt.
+- **Language drift.** On very short prompts the model sometimes answers in Indonesian instead of Malay, and in about 4% of Malay chat replies it slipped a Chinese word in (e.g. 下次, "next time"). Pin the language in the system prompt, and if that is not enough start with `BLOCK_CJK=1`: `extras/cjk_block.py` is a vLLM logits processor that masks all 65,681 CJK tokens. Measured cost: none (×1 52 tok/s, ×8 245 tok/s). A request can opt out with `"vllm_xargs": {"allow_cjk": true}`.
 - **Sampling.** Qwen's recommended non-thinking settings work well: `temperature 0.7, top_p 0.8, top_k 20, presence_penalty 1.5`.
 - **DFlash2 drafter is not usable in vLLM yet.** `RadixArk/Qwen4-35B-A3B-Dflash2` fails with `Qwen4Exp speculative decoding supports only its native MTP checkpoint and linear n-gram proposers`. SGLang (RadixArk day-0 branch) and a patched TensorFold build support it.
 - **Day-one image.** `qwen4-arm64-cu132` is a release-day image; expect faster kernels for GB10 in later vLLM releases.
@@ -177,6 +178,7 @@ Use `reasoning_effort` `low` / `high` for thinking. Without it the model thinks 
 |---|---|
 | `start.sh` | download (first run) and start the container |
 | `stop.sh` | stop and remove the container |
+| `extras/cjk_block.py` | optional logits processor that blocks CJK output |
 | `smoke_test.py` | chat, tool call, thinking and vision checks |
 | `bench_decode.py` | decode benchmark at several concurrency levels |
 | `bench_prefill.py` | cold prefill benchmark (2K–120K tokens) |

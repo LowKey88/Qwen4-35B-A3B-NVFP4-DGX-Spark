@@ -15,6 +15,7 @@ MAX_NUM_SEQS="${MAX_NUM_SEQS:-16}"
 MTP_TOKENS="${MTP_TOKENS:-2}"
 ASYNC_DEPTH="${ASYNC_DEPTH:-3}"                     # steps in flight; 3 = +24% aggregate at 8 streams
 CACHE_DIR="${CACHE_DIR:-$HOME/.cache/qwen4-vllm}"   # keeps FlashInfer JIT + autotune across restarts
+BLOCK_CJK="${BLOCK_CJK:-0}"                          # 1 = never emit Chinese/Japanese/Korean characters (extras/cjk_block.py)
 API_KEY="${VLLM_API_KEY:-}"                          # optional; set to require a Bearer key
 
 if [ ! -f "$MODEL_DIR/config.json" ]; then
@@ -27,19 +28,24 @@ mkdir -p "$CACHE_DIR"
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 
 KEY_ENV=()
+CJK_ARGS=(); CJK_MOUNT=()
+if [ "$BLOCK_CJK" = 1 ]; then
+  CJK_MOUNT=(-v "$(cd "$(dirname "$0")" && pwd)/extras:/opt/extras:ro" -e PYTHONPATH=/opt/extras)
+  CJK_ARGS=(--logits-processors cjk_block:CJKBlock)
+fi
 [ -n "$API_KEY" ] && KEY_ENV=(-e "VLLM_API_KEY=$API_KEY")
 
 docker run -d --name "$NAME" --gpus all --ipc=host --network host --restart unless-stopped \
   --log-opt max-size=50m --log-opt max-file=3 \
   -v "$MODEL_DIR":/models/qwen4:ro -v "$CACHE_DIR":/root/.cache \
-  -e VLLM_USE_RUST_FRONTEND=1 "${KEY_ENV[@]}" \
+  -e VLLM_USE_RUST_FRONTEND=1 "${KEY_ENV[@]}" "${CJK_MOUNT[@]}" \
   "$IMAGE" /models/qwen4 \
   --served-model-name "$SERVED_NAME" --host 0.0.0.0 --port "$PORT" \
   --trust-remote-code --enable-prefix-caching --tensor-parallel-size 1 \
   --gpu-memory-utilization "$GPU_UTIL" --max-model-len "$MAX_MODEL_LEN" --max-num-seqs "$MAX_NUM_SEQS" --async-scheduling-depth "$ASYNC_DEPTH" \
   --kv-cache-dtype fp8 --attention-config.indexer_kv_dtype fp8 \
   --enable-auto-tool-choice --tool-call-parser qwen4 --reasoning-parser qwen4 \
-  --speculative-config "{\"method\":\"mtp\",\"num_speculative_tokens\":$MTP_TOKENS,\"index_share_for_mtp_iteration\":true}" \
+  "${CJK_ARGS[@]}" --speculative-config "{\"method\":\"mtp\",\"num_speculative_tokens\":$MTP_TOKENS,\"index_share_for_mtp_iteration\":true}" \
   >/dev/null
 
 echo "Container $NAME started. Waiting for the API on :$PORT (first start ~5 min, later ~3.5 min) ..."
