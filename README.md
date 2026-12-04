@@ -140,6 +140,7 @@ All settings are environment variables in `start.sh`:
 | `MAX_NUM_SEQS` | `16` | max concurrent sequences |
 | `MTP_TOKENS` | `2` | MTP draft tokens |
 | `ASYNC_DEPTH` | `3` | `--async-scheduling-depth` |
+| `ENGRAM_DISK` | `0` | `1` = keep the 20.5 GB n-gram (Engram) table on SSD (trick from [tonyd2wild](https://github.com/tonyd2wild/Qwen4-35B-A3B-DGX-Spark)): KV 1.70M → 4.2M tokens and ~32 GiB freed, but cold prefill ~5,600 → ~4,200 tok/s and decode −4%. Use it when the Spark also runs other models |
 | `BLOCK_CJK` | `0` | `1` = never output Chinese/Japanese/Korean characters |
 | `VLLM_API_KEY` | (empty) | set it to require a Bearer key |
 | `SERVED_NAME` | `qwen4-35b-a3b` | model name in the API |

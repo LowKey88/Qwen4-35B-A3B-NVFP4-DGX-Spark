@@ -15,6 +15,7 @@ MAX_NUM_SEQS="${MAX_NUM_SEQS:-16}"
 MTP_TOKENS="${MTP_TOKENS:-2}"
 ASYNC_DEPTH="${ASYNC_DEPTH:-3}"                     # steps in flight; 3 = +24% aggregate at 8 streams
 CACHE_DIR="${CACHE_DIR:-$HOME/.cache/qwen4-vllm}"   # keeps FlashInfer JIT + autotune across restarts
+ENGRAM_DISK="${ENGRAM_DISK:-0}"                      # 1 = read the 20.5 GB n-gram (Engram) table from SSD: 2.5x KV, ~20% slower cold prefill
 BLOCK_CJK="${BLOCK_CJK:-0}"                          # 1 = never emit Chinese/Japanese/Korean characters (extras/cjk_block.py)
 API_KEY="${VLLM_API_KEY:-}"                          # optional; set to require a Bearer key
 
@@ -29,6 +30,7 @@ docker rm -f "$NAME" >/dev/null 2>&1 || true
 
 KEY_ENV=()
 CJK_ARGS=(); CJK_MOUNT=()
+ENGRAM_ARGS=(); [ "$ENGRAM_DISK" = 1 ] && ENGRAM_ARGS=(--engram-config '{"disk_offload":true}')
 if [ "$BLOCK_CJK" = 1 ]; then
   CJK_MOUNT=(-v "$(cd "$(dirname "$0")" && pwd)/extras:/opt/extras:ro" -e PYTHONPATH=/opt/extras)
   CJK_ARGS=(--logits-processors cjk_block:CJKBlock)
@@ -45,7 +47,7 @@ docker run -d --name "$NAME" --gpus all --ipc=host --network host --restart unle
   --gpu-memory-utilization "$GPU_UTIL" --max-model-len "$MAX_MODEL_LEN" --max-num-seqs "$MAX_NUM_SEQS" --async-scheduling-depth "$ASYNC_DEPTH" \
   --kv-cache-dtype fp8 --attention-config.indexer_kv_dtype fp8 \
   --enable-auto-tool-choice --tool-call-parser qwen4 --reasoning-parser qwen4 \
-  "${CJK_ARGS[@]}" --speculative-config "{\"method\":\"mtp\",\"num_speculative_tokens\":$MTP_TOKENS,\"index_share_for_mtp_iteration\":true}" \
+  "${CJK_ARGS[@]}" "${ENGRAM_ARGS[@]}" --speculative-config "{\"method\":\"mtp\",\"num_speculative_tokens\":$MTP_TOKENS,\"index_share_for_mtp_iteration\":true}" \
   >/dev/null
 
 echo "Container $NAME started. Waiting for the API on :$PORT (first start ~5 min, later ~3.5 min) ..."
