@@ -3,8 +3,9 @@
 # Override any setting with env vars, e.g.  PORT=8000 MAX_MODEL_LEN=262144 ./start.sh
 set -euo pipefail
 
-IMAGE="${IMAGE:-vllm/vllm-openai:qwen4-arm64-cu132}"
+IMAGE="${IMAGE:-vllm/vllm-openai:qwen4-arm64-cu132}"   # mutable tag; pin with IMAGE=vllm/vllm-openai@sha256:... (README: Tested versions)
 MODEL_ID="${MODEL_ID:-local-inference-lab/Qwen4-35B-A3B-NVFP4}"
+MODEL_REV="${MODEL_REV:-}"                           # optional checkpoint revision for the first download
 MODEL_DIR="${MODEL_DIR:-$HOME/models/Qwen4-35B-A3B-NVFP4}"
 NAME="${NAME:-qwen4}"
 PORT="${PORT:-8888}"
@@ -19,15 +20,39 @@ DRAFT_HEAD_FP8="${DRAFT_HEAD_FP8:-1}"                 # 1 = FP8 copy of the MTP 
 ENGRAM_DISK="${ENGRAM_DISK:-0}"                      # 1 = read the 20.5 GB n-gram (Engram) table from SSD: 2.5x KV, ~20% slower cold prefill
 BLOCK_CJK="${BLOCK_CJK:-0}"                          # 1 = never emit Chinese/Japanese/Korean characters (extras/cjk_block.py)
 API_KEY="${VLLM_API_KEY:-}"                          # optional; set to require a Bearer key
+SKIP_MEM_CHECK="${SKIP_MEM_CHECK:-0}"                # 1 = skip the free-memory and swap warnings
+MEMINFO="${MEMINFO:-/proc/meminfo}"
+
+# Warnings only: nothing here stops the start.
+mem_check() {
+  [ "$SKIP_MEM_CHECK" = 1 ] && return 0
+  [ -r "$MEMINFO" ] || return 0
+  local total avail swap need
+  total=$(awk '/^MemTotal:/{print int($2/1048576)}' "$MEMINFO")
+  avail=$(awk '/^MemAvailable:/{print int($2/1048576)}' "$MEMINFO")
+  swap=$(awk '/^SwapTotal:/{t=$2} /^SwapFree:/{f=$2} END{print int((t-f)/1048576)}' "$MEMINFO")
+  need=$(awk -v t="$total" -v u="$GPU_UTIL" 'BEGIN{print int(t*u)+4}')
+  if [ "${avail:-0}" -lt "${need:-0}" ]; then
+    echo "WARNING: ${avail} GiB of memory is available, but GPU_UTIL=$GPU_UTIL needs about ${need} GiB." >&2
+    echo "         Another model may still be loaded: nvidia-smi --query-compute-apps=pid,used_memory --format=csv" >&2
+  fi
+  if [ "${swap:-0}" -ge 1 ]; then
+    echo "NOTE: ${swap} GiB of swap is in use. That made decode and prefill slower here; to clear it first:" >&2
+    echo "      sync; echo 3 | sudo tee /proc/sys/vm/drop_caches; sudo swapoff -a && sudo swapon -a" >&2
+  fi
+}
 
 if [ ! -f "$MODEL_DIR/config.json" ]; then
   echo "Downloading $MODEL_ID to $MODEL_DIR (~43 GB) ..."
   command -v hf >/dev/null || { echo "Install the Hugging Face CLI first: pip install -U huggingface_hub"; exit 1; }
-  hf download "$MODEL_ID" --local-dir "$MODEL_DIR"
+  REV_ARGS=(); [ -n "$MODEL_REV" ] && REV_ARGS=(--revision "$MODEL_REV")
+  hf download "$MODEL_ID" "${REV_ARGS[@]}" --local-dir "$MODEL_DIR"
 fi
 
 mkdir -p "$CACHE_DIR"
-docker rm -f "$NAME" >/dev/null 2>&1 || true
+if docker rm -f "$NAME" >/dev/null 2>&1; then sleep 3; fi   # let the old container's memory return before checking
+mem_check
+[ -n "$API_KEY" ] || echo "WARNING: VLLM_API_KEY is empty. The API on 0.0.0.0:$PORT will accept requests from anyone who can reach this host." >&2
 
 KEY_ENV=()
 CJK_ARGS=(); CJK_MOUNT=()
