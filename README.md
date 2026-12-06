@@ -42,19 +42,19 @@ One DGX Spark, port `8888`, **500** completion tokens, thinking off, concurrency
 
 ![Decode benchmark: Qwen4-35B-A3B-NVFP4 on one DGX Spark, v1.2 recipe](benchmark.png)
 
-Current default (`start.sh` as shipped, **v1.2**: NVFP4, dynamic MTP `2→1`, NVFP4 draft head, async depth 3, 8K prefill chunks, GPU-resident Engram). The chart and this table are the same run:
+Current default (`start.sh` as shipped, **v1.2**: NVFP4, dynamic MTP `2→1`, NVFP4 draft head, async depth 3, 8K prefill chunks, GPU-resident Engram). The chart and this table are the same run, except the ×4 row, which was re-measured (see the note below the table):
 
 | Load | TTFT | Aggregate (tok/s) | Per-stream (tok/s) |
 |:---:|---:|---:|---:|
 | ×1 | 98 ms | **68.5** | 69.5 |
 | ×2 | 212 ms | **112.3** | 59.4 |
 | ×3 | 213 ms | **140.8** | 48.2 |
-| ×4 | 2.1 s\* | **147.8** | 44.5 |
+| ×4 | 166 ms\* | **174.2**\* | 45.8 |
 | ×6 | 245 ms | **225.4** | 38.9 |
 | ×8 | 199 ms | **272.8** | 35.6 |
 | ×16 | 266 ms | **396.9** | 25.6 |
 
-\* One-time TTFT spike at ×4 in this run (decode speed was unaffected; per-stream rose from 43.2 to 44.5 tok/s). Numbers move ±10–15% between runs because MTP acceptance depends on the text (×1 measured 68.5–71.3 tok/s across confirmation runs).
+\* ×4 is the median of 5 runs on a warm, otherwise idle server (172.0–179.6 tok/s, no first token slower than 344 ms). The original run measured ×4 once, about a minute after the container started, and one 2.1 s first-token delay pulled its wall-clock aggregate down to 147.8 tok/s; the chart still shows that value. A re-measure of the other rows (3 runs each) landed within 2% of this table. Numbers move ±10–15% between runs because MTP acceptance depends on the text (×1 measured 68.5–71.3 tok/s across confirmation runs).
 
 ### Tuning history
 
@@ -139,9 +139,9 @@ Same Spark, same prompts (the first four rows used a shorter Malay prompt set, s
 | Official FP8 · `--moe-backend marlin` · MTP 3 | 28 | 91 | 133 | — |
 | NVFP4 · MoE `auto` · MTP 2 | 47 | 104 | 153 | — |
 | NVFP4 · MTP 2 · async depth 3 · FP8 draft head (v1.1) | 66\* | 165\* | 253\* | — |
-| **NVFP4 · dynamic MTP 2→1 · NVFP4 draft head · 8K · GPU Engram (v1.2)** | **69**\* | **148**\*† | **273**\* | **397**\* |
+| **NVFP4 · dynamic MTP 2→1 · NVFP4 draft head · 8K · GPU Engram (v1.2)** | **69**\* | **174**\*† | **273**\* | **397**\* |
 
-\* English prose set (`bench_decode.py`), not re-run on the Malay set. † Reflects the one-time 2.1 s TTFT spike at ×4 in that run; per-stream decode rose from 43.2 to 44.5 tok/s.
+\* English prose set (`bench_decode.py`), not re-run on the Malay set. † Median of 5 warm runs; the first v1.2 run read 148 because of a single 2.1 s first-token delay (see the Benchmark table note).
 
 1. **NVFP4 experts.** Decode on GB10 is memory-bandwidth bound (~273 GB/s). NVFP4 experts halve the bytes read per token compared with FP8. This gave the single-stream jump.
 2. **Dynamic MTP (`2→1`), not fixed 3.** The third draft token was accepted only ~4% of the time, so `K=2` beats `K=3` at low concurrency; dropping to `K=1` at 5–16 streams keeps ~73–76% position-0 acceptance and adds +8–9% at 16 streams.
@@ -191,7 +191,7 @@ cd Qwen4-35B-A3B-NVFP4-DGX-Spark
 
 ./start.sh              # downloads the model on first run, then serves on :8888
 python3 smoke_test.py   # chat, tool call, thinking, vision
-python3 bench_decode.py # decode benchmark (add --conc 1,2,3,4,6,8,16 for 16 streams)
+python3 bench_decode.py # decode benchmark, median of 3 runs per level (add --conc 1,2,3,4,6,8,16 for 16 streams)
 ./stop.sh
 ```
 
@@ -245,6 +245,8 @@ Use `reasoning_effort` `low` / `high` / `xhigh` for thinking. Without it the mod
 - **262K context needs the NVFP4 weights.** With the 57 GB FP8 checkpoint at `--gpu-memory-utilization 0.55` there was no KV room. NVFP4 at `GPU_UTIL=0.72` with GPU-resident Engram (`ENGRAM_OFFLOAD=gpu`) gives **3.01M KV tokens** (39.5 GiB), enough for **~11.5 full 262K requests** (vs ~1.60M / ~6× with host-RAM Engram).
 - **`reasoning_effort: "medium"` returns HTTP 400.** This image accepts only `none`, `low`, `high` and `xhigh`; `minimal`, `medium` and `max` fail with `unsupported Qwen4 reasoning_effort "medium"; expected xhigh, high, low, or off`. Many clients and agent frameworks send `medium` by default, so every request fails until you change the client setting or map the value in your proxy (for example `medium` → `low`, `max` → `xhigh`).
 - **Clear page cache and swap before a restart on a busy box.** After other heavy jobs on the same Spark, the same flags measured code 48 tok/s, cold prefill ~3,450 tok/s and ×8 TTFT 23 s. After `sync; echo 3 | sudo tee /proc/sys/vm/drop_caches; sudo swapoff -a && sudo swapon -a` and a restart it was back to normal (~6,600–6,840 tok/s prefill in v1.2). Treat a slow run right after other tests as memory pressure until you have re-run it clean.
+- **Dynamic MTP has a step between 4 and 5 streams.** `[[1,4,2],[5,16,1]]` drops from two draft tokens to one when a fifth request is in the batch. Four benchmark streams measured ~174 tok/s alone and 142–156 tok/s while one unrelated request was also running; in the server log the second draft position's acceptance fell from ~36% to under 10% in those seconds. Aggregate throughput still rises with load (×6 ~225, ×8 ~273); only the per-stream speed of the first four steps down. If your load sits at 4–6 streams, A/B a different boundary (for example `[[1,6,2],[7,16,1]]`); that was not tested here.
+- **Let the server settle before benchmarking, and repeat each level.** A level measured once right after a restart can carry a one-off first-token delay that distorts its aggregate. `bench_decode.py` now runs every level 3 times and reports the median.
 - **Prefix caching matters for agents.** Agent traffic is mostly long prompts with short answers. `--enable-prefix-caching` is on.
 - **Language drift.** On very short prompts the model sometimes answers in Indonesian instead of Malay, and in about 4% of Malay chat replies it slipped a Chinese word in (e.g. 下次, "next time"). Pin the language in the system prompt, and if that is not enough start with `BLOCK_CJK=1`: `extras/cjk_block.py` is a vLLM logits processor that masks all 65,681 CJK tokens. Verified on v1.2 with zero measurable overhead (all v1.2 confirmation numbers above were measured with `BLOCK_CJK=1` active). A request can opt out with `"vllm_xargs": {"allow_cjk": true}`.
 - **Sampling.** Qwen's recommended non-thinking settings work well: `temperature 0.7, top_p 0.8, top_k 20, presence_penalty 1.5`.
