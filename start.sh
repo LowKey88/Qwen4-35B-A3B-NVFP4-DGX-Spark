@@ -4,9 +4,9 @@
 set -euo pipefail
 
 IMAGE="${IMAGE:-vllm/vllm-openai:qwen4-arm64-cu132}"   # mutable tag; pin with IMAGE=vllm/vllm-openai@sha256:... (README: Tested versions)
-MODEL_ID="${MODEL_ID:-local-inference-lab/Qwen4-35B-A3B-NVFP4}"
+MODEL_ID="${MODEL_ID:-HisyamN/Qwen4-35B-A3B-NVFP4}"
 MODEL_REV="${MODEL_REV:-}"                           # optional checkpoint revision for the first download
-MODEL_DIR="${MODEL_DIR:-$HOME/models/Qwen4-35B-A3B-NVFP4}"
+MODEL_DIR="${MODEL_DIR:-$HOME/models/HisyamN-Qwen4-35B-A3B-NVFP4}"
 NAME="${NAME:-qwen4}"
 PORT="${PORT:-8888}"
 SERVED_NAME="${SERVED_NAME:-qwen4-35b-a3b}"
@@ -18,7 +18,7 @@ MTP_TOKENS="${MTP_TOKENS:-2}"                        # 0 disables --speculative-
 MTP_DYNAMIC="${MTP_DYNAMIC:-1}"                      # 1 = K=MTP_TOKENS for 1-4 streams, K=1 for 5-MAX_NUM_SEQS (+8-9% at x16)
 ASYNC_DEPTH="${ASYNC_DEPTH:-3}"                      # steps in flight; 3 = +24% aggregate at 8 streams
 CACHE_DIR="${CACHE_DIR:-$HOME/.cache/qwen4-vllm}"    # keeps FlashInfer JIT + autotune across restarts
-ENGRAM_OFFLOAD="${ENGRAM_OFFLOAD:-gpu}"              # gpu = resident in GPU pool (3.01M KV); cpu = host RAM; disk = SSD
+ENGRAM_OFFLOAD="${ENGRAM_OFFLOAD:-gpu}"              # gpu = resident in GPU pool (3.13M KV); cpu = host RAM; disk = SSD
 ENGRAM_DISK="${ENGRAM_DISK:-0}"                      # legacy alias: 1 forces ENGRAM_OFFLOAD=disk
 BLOCK_CJK="${BLOCK_CJK:-0}"                          # 1 = never emit Chinese/Japanese/Korean characters (extras/cjk_block.py)
 API_KEY="${VLLM_API_KEY:-}"                          # optional; set to require a Bearer key
@@ -83,7 +83,7 @@ mem_check() {
 }
 
 if [ ! -f "$MODEL_DIR/config.json" ]; then
-  echo "Downloading $MODEL_ID to $MODEL_DIR (~43 GB) ..."
+  echo "Downloading $MODEL_ID to $MODEL_DIR (~41.3 GiB) ..."
   REV_ARGS=(); [ -n "$MODEL_REV" ] && REV_ARGS=(--revision "$MODEL_REV")
   if command -v hf >/dev/null 2>&1; then
     hf download "$MODEL_ID" ${REV_ARGS[@]+"${REV_ARGS[@]}"} --local-dir "$MODEL_DIR"

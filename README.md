@@ -1,13 +1,13 @@
 # Qwen4-35B-A3B-NVFP4 — single DGX Spark
 
 [![GPU: GB10 / SM121](https://img.shields.io/badge/GPU-GB10%20%2F%20SM121-76B900)](https://www.nvidia.com/en-us/products/workstations/dgx-spark/)
-[![Model](https://img.shields.io/badge/model-Qwen4--35B--A3B--NVFP4-informational)](https://huggingface.co/local-inference-lab/Qwen4-35B-A3B-NVFP4)
+[![Model](https://img.shields.io/badge/model-HisyamN%2FQwen4--35B--A3B--NVFP4-informational)](https://huggingface.co/HisyamN/Qwen4-35B-A3B-NVFP4)
 [![vLLM](https://img.shields.io/badge/vLLM-qwen4--arm64--cu132-5B8DEF)](https://hub.docker.com/r/vllm/vllm-openai/tags?name=qwen4)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
-A tested vLLM recipe for **Qwen4-35B-A3B** on **one NVIDIA DGX Spark (GB10)**: NVFP4 MoE experts, MXFP8 attention, FP8 KV cache, dynamic MTP speculative decoding, 256K context, tool calling and vision.
+A tested vLLM recipe for **Qwen4-35B-A3B** on **one NVIDIA DGX Spark (GB10)**: NVFP4 MoE experts, MXFP8 attention & shared experts, quantized MTP draft layer, FP8 KV cache, dynamic MTP speculative decoding, 256K context, tool calling and vision.
 
-Measured on stock `vllm/vllm-openai:qwen4-arm64-cu132` (no patches). Going from the official FP8 checkpoint to the NVFP4 checkpoint with 2 MTP draft tokens took single-stream decode from **27 → 53 tok/s**; an FP8 draft head took it to **~66 tok/s** (v1.1); and **v1.2** (NVFP4 draft head, dynamic MTP `2→1`, 8K prefill chunks, GPU-resident Engram) reaches **~69–71 tok/s** prose (**83.5 tok/s** code), **397 tok/s** aggregate at 16 streams, **~6,840 tok/s** cold prefill, and **3.01M** KV tokens (**11.5×** 262K).
+Measured on stock `vllm/vllm-openai:qwen4-arm64-cu132` (no patches). Going from the official FP8 checkpoint to NVFP4 with 2 MTP draft tokens took single-stream decode from **27 → 53 tok/s**; an FP8 draft head took it to **~66 tok/s** (v1.1); **v1.2** (NVFP4 draft head, dynamic MTP `2→1`, 8K prefill chunks, GPU-resident Engram) reached **68.5 tok/s** prose / **397 tok/s** at 16 streams; and **v1.3** (switching to our own mixed-precision checkpoint [`HisyamN/Qwen4-35B-A3B-NVFP4`](https://huggingface.co/HisyamN/Qwen4-35B-A3B-NVFP4), which quantizes all 40 `mlp.shared_expert` blocks and `mtp.layers.0` into native Blackwell MXFP8/NVFP4 kernels) lifts it further to **70.2–73.9 tok/s** prose (**85 ms TTFT**), **86–87 tok/s** median (**90.7 tok/s** peak) code, **409.0 tok/s** aggregate at 16 streams, up to **6,983 tok/s** cold prefill, and **3.13M** KV tokens (**11.96×** 262K).
 
 [![Demo: real-time chat and coding answers from the running server](demo.gif)](demo.mp4)
 
@@ -19,15 +19,15 @@ Measured on stock `vllm/vllm-openai:qwen4-arm64-cu132` (no patches). Going from 
 
 | Feature | Detail |
 |---|---|
-| **Model** | [`local-inference-lab/Qwen4-35B-A3B-NVFP4`](https://huggingface.co/local-inference-lab/Qwen4-35B-A3B-NVFP4) (ModelOpt mixed precision, 42.5 GiB) |
+| **Model** | [`HisyamN/Qwen4-35B-A3B-NVFP4`](https://huggingface.co/HisyamN/Qwen4-35B-A3B-NVFP4) (ModelOpt mixed precision, 41.27 GiB, 299 quantized layers) |
 | **Base model** | [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B): 35B MoE, 3B active, +20B n-gram (PLE) table, +2B MTP, 1M native context |
 | **Docker image** | `vllm/vllm-openai:qwen4-arm64-cu132` (official, no custom build; tested digest under [Tested versions](#tested-versions)) |
-| **Routed experts** | NVFP4 (W4A4, group 16), MoE backend `auto` (CUTLASS NVFP4) |
-| **Attention / DeltaNet** | MXFP8 |
-| **KV cache** | FP8 (`--kv-cache-dtype fp8`, indexer KV FP8) |
-| **Speculative decoding** | MTP with **NVFP4** draft LM head, dynamic draft length (**2** for 1–4 streams, **1** for 5–16 streams) |
-| **Engram (PLE) table** | GPU-resident on unified memory (`cpu_offload=false`); optional `cpu` or `disk` offload |
-| **Context window** | 262,144 tokens (**3.01M** KV tokens total, **~11.5×** full-length requests) |
+| **Routed experts** | NVFP4 (W4A4, group 16), MoE backend `auto` (CUTLASS NVFP4) — both main 40 layers and `mtp.layers.0` |
+| **Attention / Shared experts** | MXFP8 (group 32, `FlashInferCutlassMxfp8LinearKernel`) — 30× DeltaNet, 10× QSA, 40× `shared_expert`, and `mtp.layers.0` |
+| **KV cache** | FP8 (`--kv-cache-dtype fp8`, indexer KV FP8, calibrated per-layer scales) |
+| **Speculative decoding** | Quantized MTP (`mtp.layers.0` MXFP8 + NVFP4) with **NVFP4** draft LM head, dynamic draft length (**2** for 1–4 streams, **1** for 5–16 streams) |
+| **Engram (PLE) table** | FP8 E4M3 (global scale), GPU-resident on unified memory (`cpu_offload=false`); optional `cpu` or `disk` offload |
+| **Context window** | 262,144 tokens (**3.13M** KV tokens total, **~11.96×** full-length requests) |
 | **API** | OpenAI-compatible `/v1/chat/completions`, `/v1/models` |
 | **Tool use** | `qwen4` tool-call parser, auto tool choice |
 | **Reasoning** | `qwen4` reasoning parser, `reasoning_effort` none / low / high / xhigh (`medium` is rejected, see Notes) |
@@ -40,21 +40,21 @@ Measured on stock `vllm/vllm-openai:qwen4-arm64-cu132` (no patches). Going from 
 
 One DGX Spark, port `8888`, **500** completion tokens, thinking off, concurrency **1 / 2 / 3 / 4 / 6 / 8 / 16** (`bench_decode.py --conc 1,2,3,4,6,8,16`).
 
-![Decode benchmark: Qwen4-35B-A3B-NVFP4 on one DGX Spark, v1.2 recipe](benchmark.png)
+![Decode benchmark: Qwen4-35B-A3B-NVFP4 on one DGX Spark, v1.3 recipe](benchmark.png)
 
-Current default (`start.sh` as shipped, **v1.2**: NVFP4, dynamic MTP `2→1`, NVFP4 draft head, async depth 3, 8K prefill chunks, GPU-resident Engram). The chart matches this table:
+Current default (`start.sh` as shipped, **v1.3**: [`HisyamN/Qwen4-35B-A3B-NVFP4`](https://huggingface.co/HisyamN/Qwen4-35B-A3B-NVFP4) with MXFP8 shared experts + quantized MTP, dynamic MTP `2→1`, NVFP4 draft head, async depth 3, 8K prefill chunks, GPU-resident Engram). Median of 3 runs per concurrency level (`bench_decode.py --conc 1,2,3,4,6,8,16 --repeat 3`). The chart matches this table:
 
-| Load | TTFT | Aggregate (tok/s) | Per-stream (tok/s) |
-|:---:|---:|---:|---:|
-| ×1 | 98 ms | **68.5** | 69.5 |
-| ×2 | 212 ms | **112.3** | 59.4 |
-| ×3 | 213 ms | **140.8** | 48.2 |
-| ×4 | 166 ms\* | **174.2**\* | 45.8 |
-| ×6 | 245 ms | **225.4** | 38.9 |
-| ×8 | 199 ms | **272.8** | 35.6 |
-| ×16 | 266 ms | **396.9** | 25.6 |
+| Load | TTFT | Aggregate (tok/s) | Per-stream (tok/s) | vs v1.2 |
+|:---:|---:|---:|---:|---:|
+| ×1 | **85 ms** | **70.2** *(70.0–72.5)* | **71.0** | +2.5% |
+| ×2 | 191 ms | **114.2** *(112.1–114.9)* | **59.5** | +1.7% |
+| ×3 | 282 ms | **152.3** *(145.6–153.8)* | **52.3** | +8.2% |
+| ×4 | 255 ms | **182.8** *(174.6–185.2)* | **48.5** | +4.9% |
+| ×6 | 361 ms | **231.4** *(227.6–235.1)* | **40.2** | +2.7% |
+| ×8 | 260 ms | **279.7** *(279.4–283.1)* | **36.4** | +2.5% |
+| ×16 | 278 ms | **409.0** *(405.7–412.3)* | **26.6** | +3.0% |
 
-\* ×4 is the median of 5 runs on a warm, otherwise idle server (172.0–179.6 tok/s, no first token slower than 344 ms). A re-measure of the other rows (3 runs each) landed within 2% of this table. Numbers move ±10–15% between runs because MTP acceptance depends on the text (×1 measured 68.5–71.3 tok/s across confirmation runs).
+*Numbers move ±10–15% between prompts because MTP acceptance depends on text predictability (single-stream measured **70.2 tok/s** median on the standard prose suite and **73.9 agg / 75.3 per-stream** on a mixed English/Code/Malay technical prompt).*
 
 ### Tuning history
 
@@ -85,12 +85,19 @@ Single-stream speed is unchanged; the gain is at higher concurrency, where the G
 
 Same-session A/B on the same server, MTP 2: draft head BF16 → FP8 took prose ×1 from 52.4 to 66.4 tok/s and a live coding answer from ~62 to ~78 tok/s, with mean acceptance length unchanged (2.37 → 2.41). The draft head is a full-vocabulary matmul run on every draft step; halving its bytes is what the speed comes from. Speculative decoding checks every drafted token against the unchanged target model, so output quality does not depend on the draft head. MTP 3 with the FP8 head was slower (×1 59, code ~74). Cold prefill was unchanged (~5,600 tok/s at 9K).
 
-**4. v1.2: NVFP4 draft head + dynamic MTP `2→1` + 8K prefill chunks + GPU-resident Engram** (current default, table at the top):
+**4. v1.2: NVFP4 draft head + dynamic MTP `2→1` + 8K prefill chunks + GPU-resident Engram** (on `local-inference-lab/Qwen4-35B-A3B-NVFP4`):
 
 - **NVFP4 draft LM head** (`draft_lm_head_quantization: nvfp4`, `MarlinNvFp4LinearKernel`): halves the 248K-vocab draft head again (~508 MB → ~254 MB), beating FP8 at every concurrency in same-session A/B (×1 65.7 → 71.3, ×4 142.5 → 150.4, ×8 259.6 → 269.8, ×16 386.6 → 392.2 tok/s) with unchanged acceptance length (2.07–2.10 prose, 2.48–2.53 code).
 - **Dynamic MTP `2→1`** (`num_speculative_tokens_per_batch_size: [[1,4,2],[5,16,1]]`): keeps `K=2` for 1–4 streams and drops to `K=1` for 5–16 streams, adding **+7.6% to +8.9%** at ×16 (`364.5 → 392.2–396.9 tok/s`, ~73–76% position-0 acceptance).
 - **8K prefill chunks** (`--max-num-batched-tokens 8192`): lifts cold prefill **+17–24%** from 6.6K to 96K tokens (5,520–5,607 → **6,580–6,839 tok/s**) with no decode penalty.
 - **GPU-resident Engram** (`--engram-config '{"cpu_offload":false}'` at `GPU_UTIL=0.72`): keeps the 20.5 GiB n-gram table inside the CUDA allocator instead of pinned host RAM, avoiding double-counting in unified-memory profiling — KV cache nearly doubles from **1.60M → 3.01M tokens** (39.5 GiB, **11.50×** 262K) while leaving ~27–28 GiB host RAM free.
+- v1.2 decode table (`local-inference-lab`): ×1 **68.5** (98 ms), ×2 **112.3**, ×3 **140.8**, ×4 **174.2** (median of 5 warm runs), ×6 **225.4**, ×8 **272.8**, ×16 **396.9** tok/s.
+
+**5. v1.3: Custom mixed-precision checkpoint [`HisyamN/Qwen4-35B-A3B-NVFP4`](https://huggingface.co/HisyamN/Qwen4-35B-A3B-NVFP4)** (current default, table at the top):
+
+- Calibrated directly from official `Qwen/Qwen4-35B-A3B` (BF16) on **128 × 512 = 65,536 tokens** (40% English incl. reasoning/JSON, 30% Code, 30% Bahasa Melayu; hitting 249–256/256 routed experts per layer).
+- Quantizes the two hot BF16 gaps left unquantized in earlier NVFP4 checkpoints: **all 40× `mlp.shared_expert`** blocks (`MXFP8` group 32) and **`mtp.layers.0`** (`self_attn` + `shared_expert` `MXFP8`, `mlp.experts` `NVFP4`, plus calibrated FP8 KV scales). Every one of the 299 quantized layers loads natively on stock `vllm/vllm-openai:qwen4-arm64-cu132` with zero fallback.
+- Beats v1.2 across every concurrency (**×1 68.5 → 70.2**, **×3 140.8 → 152.3**, **×4 174.2 → 182.8**, **×8 272.8 → 279.7**, **×16 396.9 → 409.0 tok/s**), breaks **90.7 tok/s** peak on code, lifts cold prefill up to **6,983 tok/s**, shrinks weights to **41.27 GiB** (**41.84 GiB** loaded), and expands KV capacity to **3.13M tokens** (**11.96×** 262K).
 
 #### What we tested and dropped
 
@@ -105,12 +112,12 @@ Same-session A/B on the same server, MTP 2: draft head BF16 → FP8 took prose �
 
 Five coding prompts (Python, Bash, TypeScript, Go, refactor), 600 tokens each, temperature 0.2, single stream (`bench_code.py`):
 
-| Workload | BF16 draft head (tok/s) | FP8 draft head, v1.1 (tok/s) | NVFP4 draft head, v1.2 (tok/s) |
-|---|---:|---:|---:|
-| Prose (English) | ~52 | ~66 | **~69–71** |
-| **Code** | ~65 (64.3–65.8) | ~76 (median 76.3, range 57–84) | **83.5** (range 82.1–86.9) |
+| Workload | BF16 draft head (tok/s) | FP8 draft head, v1.1 (tok/s) | NVFP4 draft head, v1.2 (tok/s) | **HisyamN NVFP4, v1.3 (tok/s)** |
+|---|---:|---:|---:|---:|
+| Prose (English) | ~52 | ~66 | ~69–71 | **70.2–73.9** |
+| **Code** | ~65 (64.3–65.8) | ~76 (median 76.3, range 57–84) | 83.5 (range 82.1–86.9) | **86.0–87.1** *(peak **90.7**)* |
 
-Code is more predictable, so the MTP drafter is right far more often: mean acceptance ~2.5 tokens/step for code vs ~2.0–2.1 for prose (per-position ~0.92–0.95 / ~0.58–0.60 vs ~0.67–0.74 / ~0.32–0.39). The v1.2 run was taken on the live server with 262K context and `BLOCK_CJK=1` active (an independent verification run measured 85.3 median, range 83.6–85.9).
+Code is more predictable, so the MTP drafter is right far more often (overall MTP acceptance across the full v1.3 benchmark suite: **67.5%**, up to **82.1%** at ×8). Three consecutive v1.3 `bench_code.py` runs on `HisyamN/Qwen4-35B-A3B-NVFP4` measured medians of **87.1**, **85.8**, and **86.0 tok/s** (range 83.8–90.7 tok/s).
 
 ### Prefill (cold)
 
@@ -118,15 +125,15 @@ Unique prompt per run so the prefix cache cannot help, 1 output token (`bench_pr
 
 ![Cold prefill: Qwen4-35B-A3B-NVFP4 on one DGX Spark](prefill.png)
 
-| Prompt | TTFT | Prefill (tok/s) |
-|---:|---:|---:|
-| 1.7K | 0.27 s | 6,362 |
-| 6.6K | 0.97 s | 6,839 |
-| 26.3K | 3.91 s | 6,727 |
-| 52.5K | 7.84 s | 6,694 |
-| 96.1K | 14.60 s | 6,580 |
+| Prompt | TTFT | Prefill (tok/s) | vs v1.2 |
+|---:|---:|---:|---:|
+| 1.7K | 0.27 s | **6,406** | +0.7% |
+| 6.6K | 0.95 s | **6,983** | +4.5% |
+| 26.3K | 3.82 s | **6,878** | +0.6% |
+| 52.5K | 7.70 s | **6,816** | +2.5% |
+| 96.1K | 14.40 s | **6,670** | +3.2% |
 
-Prefill stays flat at **~6,360–6,840 tok/s** up to 96K tokens (+17–24% over v1.1's 2K default chunks, which ran at ~5,520–5,610 tok/s). The first request at a new prompt length can be slower once while kernels compile. In agent use, follow-up turns reuse the prefix cache and only prefill the new text.
+Prefill stays flat at **~6,406–6,983 tok/s** up to 96K tokens (+0.6–4.5% over v1.2 and +19–26% over v1.1's 2K default chunks). The first request at a new prompt length can be slower once while kernels compile. In agent use, follow-up turns reuse the prefix cache and only prefill the new text.
 
 ### What made the difference
 
@@ -139,7 +146,8 @@ Same Spark, same prompts (the first four rows used a shorter Malay prompt set, s
 | Official FP8 · `--moe-backend marlin` · MTP 3 | 28 | 91 | 133 | — |
 | NVFP4 · MoE `auto` · MTP 2 | 47 | 104 | 153 | — |
 | NVFP4 · MTP 2 · async depth 3 · FP8 draft head (v1.1) | 66\* | 165\* | 253\* | — |
-| **NVFP4 · dynamic MTP 2→1 · NVFP4 draft head · 8K · GPU Engram (v1.2)** | **69**\* | **174**\*† | **273**\* | **397**\* |
+| NVFP4 · dynamic MTP 2→1 · NVFP4 draft head · 8K · GPU Engram (v1.2) | 69\* | 174\*† | 273\* | 397\* |
+| **HisyamN NVFP4 (MXFP8 SE + quantized MTP) · v1.3** | **70**\* | **183**\* | **280**\* | **409**\* |
 
 \* English prose set (`bench_decode.py`), not re-run on the Malay set. † Median of 5 warm runs; the first v1.2 run read 148 because of a single 2.1 s first-token delay (see the Benchmark table note).
 
@@ -149,14 +157,21 @@ Same Spark, same prompts (the first four rows used a shorter Malay prompt set, s
 4. **NVFP4 draft head.** The MTP head projects to the full 248K vocabulary on every draft step. Going BF16 → FP8 halved those bytes (+23% single-stream); going FP8 → NVFP4 halves them again (~254 MB) for another +3–8% across all concurrencies with zero acceptance loss.
 5. **8K prefill chunks and GPU-resident Engram.** Raising `--max-num-batched-tokens` from 2048 to 8192 lifts cold prefill +17–24%. Keeping the 20.5 GiB Engram table inside the GPU memory pool (`cpu_offload=false` at `GPU_UTIL=0.72`) avoids double-counting unified memory and nearly doubles KV capacity to **3.01M tokens** (11.5× 262K).
 
+6. **MXFP8 shared experts + quantized MTP (v1.3).** Earlier NVFP4 checkpoints kept all 40 `mlp.shared_expert` blocks and the entire `mtp.layers.0` draft layer in BF16 even though they execute on every decode step (and 2× per step for MTP at `K=2`). Quantizing both in [`HisyamN/Qwen4-35B-A3B-NVFP4`](https://huggingface.co/HisyamN/Qwen4-35B-A3B-NVFP4) cuts bandwidth further across every concurrency (**409 tok/s** at ×16, **90.7 tok/s** peak code, **6,983 tok/s** cold prefill) and frees another ~1.3 GiB for **3.13M KV tokens** (**11.96×** 262K).
+
 ### Does NVFP4 cost quality?
 
-Not measurably, according to the checkpoint's own evaluation ([model card](https://huggingface.co/local-inference-lab/Qwen4-35B-A3B-NVFP4), 3 runs averaged, thinking on). These numbers are theirs, not re-measured here:
+We ran a 22-test A/B quality suite (`eval_quality.py`: coding with unit tests, math, logic reasoning, strict JSON & parallel tool calling, Bahasa Melayu fluency/reasoning, 8K & 32K needle recall, and vision) directly comparing the v1.2 baseline against `HisyamN/Qwen4-35B-A3B-NVFP4`:
 
-| Benchmark | BF16 | NVFP4 | Recovery |
-|---|---:|---:|---:|
-| LiveCodeBench v6 | 77.2 | 78.5 | 101.7% |
-| GPQA Diamond | 86.9 (Qwen model card) | 86.0 | 99.0% |
+| Suite | `local-inference-lab` (v1.2) | **`HisyamN/Qwen4-35B-A3B-NVFP4` (v1.3)** |
+|---|---:|---:|
+| Coding / Math / Reasoning | 11/11 | **11/11** |
+| Strict JSON & Parallel Tool Calling | 3/3 | **3/3** |
+| Bahasa Melayu (tech, formal, idiom, logic) | 4/4 | **4/4** |
+| Needle Recall (8K & 32K) + Vision | 4/4 | **4/4** |
+| **Total** | **22/22 (100%, 0 CJK, 57.8 s)** | **22/22 (100%, 0 CJK, 54.3 s)** |
+
+For broader academic benchmarks on ModelOpt NVFP4+MXFP8 mixed precision for Qwen4-35B-A3B, see the upstream `local-inference-lab` evaluation (LiveCodeBench v6: 77.2 BF16 → 78.5 NVFP4; GPQA Diamond: 86.9 → 86.0).
 
 ---
 
@@ -177,9 +192,9 @@ The image tag is mutable and may be rebuilt. These are the exact versions behind
 | Component | Version |
 |---|---|
 | Image | `vllm/vllm-openai@sha256:d835af2c76ac370346ada7d8e8e61152fbf0a401b03f7732be3039fb49951d67` (arm64, vLLM `0.1.dev26393+gf247de72b`) |
-| Checkpoint | `local-inference-lab/Qwen4-35B-A3B-NVFP4` revision `42496ec4a707b56858943534cf3cd5b5aab93f15` |
+| Checkpoint | `HisyamN/Qwen4-35B-A3B-NVFP4` revision `4bac94525f017e5a8c6e1ff7cd5f326dd0be5a21` |
 
-To pin them: `IMAGE=vllm/vllm-openai@sha256:d835af2c76ac370346ada7d8e8e61152fbf0a401b03f7732be3039fb49951d67 MODEL_REV=42496ec4a707b56858943534cf3cd5b5aab93f15 ./start.sh`
+To pin them: `IMAGE=vllm/vllm-openai@sha256:d835af2c76ac370346ada7d8e8e61152fbf0a401b03f7732be3039fb49951d67 MODEL_REV=4bac94525f017e5a8c6e1ff7cd5f326dd0be5a21 ./start.sh`
 
 ---
 
@@ -206,7 +221,7 @@ All settings are environment variables in `start.sh`:
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT` | `8888` | API port |
-| `MODEL_DIR` | `~/models/Qwen4-35B-A3B-NVFP4` | where the weights live |
+| `MODEL_DIR` | `~/models/HisyamN-Qwen4-35B-A3B-NVFP4` | where the weights live |
 | `MODEL_REV` | (latest) | checkpoint revision for the first download |
 | `IMAGE` | `vllm/vllm-openai:qwen4-arm64-cu132` | container image; use the digest above to pin |
 | `GPU_UTIL` | `0.72` | `--gpu-memory-utilization` |
@@ -217,7 +232,7 @@ All settings are environment variables in `start.sh`:
 | `MTP_DYNAMIC` | `1` | `1` = `MTP_TOKENS` draft tokens for 1–4 streams, `1` for 5–`MAX_NUM_SEQS`; `0` = fixed `MTP_TOKENS` |
 | `DRAFT_HEAD_QUANT` | `nvfp4` | MTP draft LM head quantization: `nvfp4`, `fp8`, or `none` (BF16). Legacy `DRAFT_HEAD_FP8=0\|1` is still accepted |
 | `ASYNC_DEPTH` | `3` | `--async-scheduling-depth` |
-| `ENGRAM_OFFLOAD` | `gpu` | where the 20.5 GB n-gram (Engram) table lives: `gpu` (3.01M KV, fastest), `cpu` (host RAM, ~1.60M KV), or `disk` (SSD, idea from [tonyd2wild](https://github.com/tonyd2wild/Qwen4-35B-A3B-DGX-Spark): ~4.2M KV and ~32 GiB freed, ~20–25% slower cold prefill and −4% decode). Legacy `ENGRAM_DISK=1` still forces `disk` |
+| `ENGRAM_OFFLOAD` | `gpu` | where the 20.5 GB n-gram (Engram) table lives: `gpu` (3.13M KV, fastest), `cpu` (host RAM, ~1.60M KV), or `disk` (SSD, idea from [tonyd2wild](https://github.com/tonyd2wild/Qwen4-35B-A3B-DGX-Spark): ~4.2M KV and ~32 GiB freed, ~20–25% slower cold prefill and −4% decode). Legacy `ENGRAM_DISK=1` still forces `disk` |
 | `BLOCK_CJK` | `0` | `1` = never output Chinese/Japanese/Korean characters |
 | `VLLM_API_KEY` | (empty) | set it to require a Bearer key |
 | `SKIP_MEM_CHECK` | `0` | `1` = skip the free-memory and swap warnings |
@@ -242,7 +257,7 @@ Use `reasoning_effort` `low` / `high` / `xhigh` for thinking. Without it the mod
 
 - **NVFP4 KV cache does not start on GB10.** `--kv-cache-dtype nvfp4` fails with `QSA NVFP4 on SM12x requires cake_qsa_nvfp4 kernel sources`. Use FP8 KV.
 - **`flashinfer_cutlass` MoE rejects the official FP8 checkpoint.** It does not support the 128×128 block-scaled FP8 weights. If you stay on FP8, `--moe-backend marlin` is the best option measured here.
-- **262K context needs the NVFP4 weights.** With the 57 GB FP8 checkpoint at `--gpu-memory-utilization 0.55` there was no KV room. NVFP4 at `GPU_UTIL=0.72` with GPU-resident Engram (`ENGRAM_OFFLOAD=gpu`) gives **3.01M KV tokens** (39.5 GiB), enough for **~11.5 full 262K requests** (vs ~1.60M / ~6× with host-RAM Engram).
+- **262K context needs the NVFP4 weights.** With the 57 GB FP8 checkpoint at `--gpu-memory-utilization 0.55` there was no KV room. `HisyamN/Qwen4-35B-A3B-NVFP4` at `GPU_UTIL=0.72` with GPU-resident Engram (`ENGRAM_OFFLOAD=gpu`) gives **3.13M KV tokens** (39.97 GiB), enough for **~11.96 full 262K requests** (vs ~3.01M in v1.2 and ~1.60M with host-RAM Engram).
 - **`reasoning_effort: "medium"` returns HTTP 400.** This image accepts only `none`, `low`, `high` and `xhigh`; `minimal`, `medium` and `max` fail with `unsupported Qwen4 reasoning_effort "medium"; expected xhigh, high, low, or off`. Many clients and agent frameworks send `medium` by default, so every request fails until you change the client setting or map the value in your proxy (for example `medium` → `low`, `max` → `xhigh`).
 - **Clear page cache and swap before a restart on a busy box.** After other heavy jobs on the same Spark, the same flags measured code 48 tok/s, cold prefill ~3,450 tok/s and ×8 TTFT 23 s. After `sync; echo 3 | sudo tee /proc/sys/vm/drop_caches; sudo swapoff -a && sudo swapon -a` and a restart it was back to normal (~6,600–6,840 tok/s prefill in v1.2). Treat a slow run right after other tests as memory pressure until you have re-run it clean.
 - **Dynamic MTP has a step between 4 and 5 streams.** `[[1,4,2],[5,16,1]]` drops from two draft tokens to one when a fifth request is in the batch. Four benchmark streams measured ~174 tok/s alone and 142–156 tok/s while one unrelated request was also running; in the server log the second draft position's acceptance fell from ~36% to under 10% in those seconds. Aggregate throughput still rises with load (×6 ~225, ×8 ~273); only the per-stream speed of the first four steps down. If your load sits at 4–6 streams, A/B a different boundary (for example `[[1,6,2],[7,16,1]]`); that was not tested here.
@@ -275,7 +290,8 @@ Use `reasoning_effort` `low` / `high` / `xhigh` for thinking. Without it the mod
 ## Credits
 
 - [Qwen team](https://huggingface.co/Qwen) for Qwen4-35B-A3B
-- [local-inference-lab](https://huggingface.co/local-inference-lab) for the NVFP4 checkpoint
+- [HisyamN/Qwen4-35B-A3B-NVFP4](https://huggingface.co/HisyamN/Qwen4-35B-A3B-NVFP4) — our mixed-precision NVFP4 + MXFP8 checkpoint (v1.3 default)
+- [local-inference-lab](https://huggingface.co/local-inference-lab) for the original NVFP4 reference checkpoint (used through v1.2)
 - [vLLM](https://github.com/vllm-project/vllm) for the `qwen4` image
 - [prestonlogan](https://github.com/prestonlogan/Qwen4-35B-Single-DGX-Spark) for the quantized MTP draft head idea
 - [tonyd2wild](https://github.com/tonyd2wild/Qwen4-35B-A3B-DGX-Spark) for the Engram-on-SSD option
