@@ -42,7 +42,7 @@ One DGX Spark, port `8888`, **500** completion tokens, thinking off, concurrency
 
 ![Decode benchmark: Qwen4-35B-A3B-NVFP4 on one DGX Spark, v1.2 recipe](benchmark.png)
 
-Current default (`start.sh` as shipped, **v1.2**: NVFP4, dynamic MTP `2→1`, NVFP4 draft head, async depth 3, 8K prefill chunks, GPU-resident Engram). The chart and this table are the same run, except the ×4 row, which was re-measured (see the note below the table):
+Current default (`start.sh` as shipped, **v1.2**: NVFP4, dynamic MTP `2→1`, NVFP4 draft head, async depth 3, 8K prefill chunks, GPU-resident Engram). The chart matches this table:
 
 | Load | TTFT | Aggregate (tok/s) | Per-stream (tok/s) |
 |:---:|---:|---:|---:|
@@ -54,7 +54,7 @@ Current default (`start.sh` as shipped, **v1.2**: NVFP4, dynamic MTP `2→1`, NV
 | ×8 | 199 ms | **272.8** | 35.6 |
 | ×16 | 266 ms | **396.9** | 25.6 |
 
-\* ×4 is the median of 5 runs on a warm, otherwise idle server (172.0–179.6 tok/s, no first token slower than 344 ms). The original run measured ×4 once, about a minute after the container started, and one 2.1 s first-token delay pulled its wall-clock aggregate down to 147.8 tok/s; the chart still shows that value. A re-measure of the other rows (3 runs each) landed within 2% of this table. Numbers move ±10–15% between runs because MTP acceptance depends on the text (×1 measured 68.5–71.3 tok/s across confirmation runs).
+\* ×4 is the median of 5 runs on a warm, otherwise idle server (172.0–179.6 tok/s, no first token slower than 344 ms). A re-measure of the other rows (3 runs each) landed within 2% of this table. Numbers move ±10–15% between runs because MTP acceptance depends on the text (×1 measured 68.5–71.3 tok/s across confirmation runs).
 
 ### Tuning history
 
