@@ -282,7 +282,7 @@ Use `reasoning_effort` `low` / `high` / `xhigh` for thinking. Without it the mod
 | `bench_prefill.py` | cold prefill benchmark (2K–120K tokens) |
 | `bench_code.py` | decode speed on coding prompts |
 | `demo.mp4` | 30 s demo with music: real-time chat and coding answers + charts |
-| `demo.gif` | silent 12 s preview of the same demo (chat + coding), shown at the top |
+| `demo.gif` | silent 13.5 s preview of the same demo (live chat + coding), shown at the top |
 | `benchmark.png`, `prefill.png` | charts of the results above |
 
 ---
