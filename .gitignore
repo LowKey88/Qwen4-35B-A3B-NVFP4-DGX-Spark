@@ -1,3 +1,5 @@
 __pycache__/
 *.json
 .env
+fb_*.png
+fb_*.mp4
