@@ -19,14 +19,14 @@ Measured on stock `vllm/vllm-openai:qwen4-arm64-cu132` (no patches). Going from 
 
 | Feature | Detail |
 |---|---|
-| **Model** | [`HisyamN/Qwen4-35B-A3B-NVFP4`](https://huggingface.co/HisyamN/Qwen4-35B-A3B-NVFP4) (ModelOpt mixed precision, 41.27 GiB, 299 quantized layers) |
+| **Model** | [`HisyamN/Qwen4-35B-A3B-NVFP4`](https://huggingface.co/HisyamN/Qwen4-35B-A3B-NVFP4) (ModelOpt-compatible mixed precision, 41.27 GiB, 299 quantized layers) |
 | **Base model** | [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B): 35B MoE, 3B active, +20B n-gram (PLE) table, +2B MTP, 1M native context |
 | **Docker image** | `vllm/vllm-openai:qwen4-arm64-cu132` (official, no custom build; tested digest under [Tested versions](#tested-versions)) |
 | **Routed experts** | NVFP4 (W4A4, group 16), MoE backend `auto` (CUTLASS NVFP4) — both main 40 layers and `mtp.layers.0` |
 | **Attention / Shared experts** | MXFP8 (group 32, `FlashInferCutlassMxfp8LinearKernel`) — 30× DeltaNet, 10× QSA, 40× `shared_expert`, and `mtp.layers.0` |
 | **KV cache** | FP8 (`--kv-cache-dtype fp8`, indexer KV FP8, calibrated per-layer scales) |
 | **Speculative decoding** | Quantized MTP (`mtp.layers.0` MXFP8 + NVFP4) with **NVFP4** draft LM head, dynamic draft length (**2** for 1–4 streams, **1** for 5–16 streams) |
-| **Engram (PLE) table** | FP8 E4M3 (global scale), GPU-resident on unified memory (`cpu_offload=false`); optional `cpu` or `disk` offload |
+| **Engram (PLE) table** | FP8 E4M3 (global scale, byte-identical to `local-inference-lab`'s FP8 table), GPU-resident on unified memory (`cpu_offload=false`); optional `cpu` or `disk` offload |
 | **Context window** | 262,144 tokens (**3.13M** KV tokens total, **~11.96×** full-length requests) |
 | **API** | OpenAI-compatible `/v1/chat/completions`, `/v1/models` |
 | **Tool use** | `qwen4` tool-call parser, auto tool choice |
@@ -95,9 +95,9 @@ Same-session A/B on the same server, MTP 2: draft head BF16 → FP8 took prose �
 
 **5. v1.3: Custom mixed-precision checkpoint [`HisyamN/Qwen4-35B-A3B-NVFP4`](https://huggingface.co/HisyamN/Qwen4-35B-A3B-NVFP4)** (current default, table at the top):
 
-- Calibrated directly from official `Qwen/Qwen4-35B-A3B` (BF16) on **128 × 512 = 65,536 tokens** (40% English incl. reasoning/JSON, 30% Code, 30% Bahasa Melayu; hitting 249–256/256 routed experts per layer).
+- Produced by a custom layer-by-layer PyTorch/CUDA PTQ script writing ModelOpt-compatible tensors directly from official `Qwen/Qwen4-35B-A3B` (BF16), calibrated on **128 × 512 = 65,536 tokens** (40% English incl. reasoning/JSON, 30% Code, 30% Bahasa Melayu; hitting 249–256/256 routed experts per layer).
 - Quantizes the two hot BF16 gaps left unquantized in earlier NVFP4 checkpoints: **all 40× `mlp.shared_expert`** blocks (`MXFP8` group 32) and **`mtp.layers.0`** (`self_attn` + `shared_expert` `MXFP8`, `mlp.experts` `NVFP4`, plus calibrated FP8 KV scales). Every one of the 299 quantized layers loads natively on stock `vllm/vllm-openai:qwen4-arm64-cu132` with zero fallback.
-- Beats v1.2 across every concurrency (**×1 68.5 → 70.2**, **×3 140.8 → 152.3**, **×4 174.2 → 182.8**, **×8 272.8 → 279.7**, **×16 396.9 → 409.0 tok/s**), breaks **90.7 tok/s** peak on code, lifts cold prefill up to **6,983 tok/s**, shrinks weights to **41.27 GiB** (**41.84 GiB** loaded), and expands KV capacity to **3.13M tokens** (**11.96×** 262K).
+- Clear gains from ×3 through ×16, on code, cold prefill, and KV capacity, while ×1 and ×2 sit within run-to-run overlap. In an independent same-session fresh A/B review (7 Dec 2026, 3–5 runs per level): ×1 **71.1 → 72.2** (overlap), ×2 **112.2 → 116.0** (overlap), ×3 **143.2 → 154.4**, ×4 **171.8 → 184.1**, ×6 **218.8 → 230.4**, ×8 **266.1 → 280.0**, ×16 **393.2 → 414.6 tok/s**, code **83.7 → 87.6 tok/s** (peak 90.8), cold prefill at 52K **6,624 → 6,803 tok/s**, weights **41.27 GiB** (**41.84 GiB** loaded), and KV capacity **3.02M → 3.11M–3.13M tokens** (~11.9× 262K).
 
 #### What we tested and dropped
 
@@ -157,21 +157,28 @@ Same Spark, same prompts (the first four rows used a shorter Malay prompt set, s
 4. **NVFP4 draft head.** The MTP head projects to the full 248K vocabulary on every draft step. Going BF16 → FP8 halved those bytes (+23% single-stream); going FP8 → NVFP4 halves them again (~254 MB) for another +3–8% across all concurrencies with zero acceptance loss.
 5. **8K prefill chunks and GPU-resident Engram.** Raising `--max-num-batched-tokens` from 2048 to 8192 lifts cold prefill +17–24%. Keeping the 20.5 GiB Engram table inside the GPU memory pool (`cpu_offload=false` at `GPU_UTIL=0.72`) avoids double-counting unified memory and nearly doubles KV capacity to **3.01M tokens** (11.5× 262K).
 
-6. **MXFP8 shared experts + quantized MTP (v1.3).** Earlier NVFP4 checkpoints kept all 40 `mlp.shared_expert` blocks and the entire `mtp.layers.0` draft layer in BF16 even though they execute on every decode step (and 2× per step for MTP at `K=2`). Quantizing both in [`HisyamN/Qwen4-35B-A3B-NVFP4`](https://huggingface.co/HisyamN/Qwen4-35B-A3B-NVFP4) cuts bandwidth further across every concurrency (**409 tok/s** at ×16, **90.7 tok/s** peak code, **6,983 tok/s** cold prefill) and frees another ~1.3 GiB for **3.13M KV tokens** (**11.96×** 262K).
+6. **MXFP8 shared experts + quantized MTP (v1.3).** Earlier NVFP4 checkpoints kept all 40 `mlp.shared_expert` blocks and the entire `mtp.layers.0` draft layer in BF16 even though they execute on every decode step (and 2× per step for MTP at `K=2`). Quantizing both in [`HisyamN/Qwen4-35B-A3B-NVFP4`](https://huggingface.co/HisyamN/Qwen4-35B-A3B-NVFP4) lifts multi-stream throughput from ×3 through ×16 (**409–415 tok/s** at ×16), code (**87.6 tok/s** median / **90.7–91.3 tok/s** peak), and cold prefill (**6,983 tok/s** at 6.6K), while ×1 and ×2 remain within run-to-run range; it also frees ~1.2 GiB of weights for **3.11M–3.13M KV tokens** (~11.9× 262K).
 
 ### Does NVFP4 cost quality?
 
-We ran a 22-test A/B quality suite (`eval_quality.py`: coding with unit tests, math, logic reasoning, strict JSON & parallel tool calling, Bahasa Melayu fluency/reasoning, 8K & 32K needle recall, and vision) directly comparing the v1.2 baseline against `HisyamN/Qwen4-35B-A3B-NVFP4`:
+**Summary:** No functional regression was found relative to the v1.2 NVFP4 checkpoint; held-out perplexity on v1.3 is at most about 1% higher on prose (+1.05% English, +1.44% Malay, +0.08% code), within or near same-weights run-to-run noise.
 
-| Suite | `local-inference-lab` (v1.2) | **`HisyamN/Qwen4-35B-A3B-NVFP4` (v1.3)** |
+1. **22-item regression suite (`eval_quality.py`, included in this repo):** covers coding with unit tests, math, logic reasoning, strict JSON & parallel tool calling, Bahasa Melayu tasks, 8K & 32K needle recall, and vision. Both checkpoints sit at the ceiling of this suite, so passing 22/22 is a regression check rather than proof of zero quality difference:
+
+| Suite (`eval_quality.py`) | `local-inference-lab` (v1.2) | **`HisyamN/Qwen4-35B-A3B-NVFP4` (v1.3)** |
 |---|---:|---:|
-| Coding / Math / Reasoning | 11/11 | **11/11** |
-| Strict JSON & Parallel Tool Calling | 3/3 | **3/3** |
-| Bahasa Melayu (tech, formal, idiom, logic) | 4/4 | **4/4** |
-| Needle Recall (8K & 32K) + Vision | 4/4 | **4/4** |
-| **Total** | **22/22 (100%, 0 CJK, 57.8 s)** | **22/22 (100%, 0 CJK, 54.3 s)** |
+| Coding / Math / Reasoning | 11/11 | 11/11 |
+| Strict JSON & Parallel Tool Calling | 3/3 | 3/3 |
+| Bahasa Melayu (tech, formal, idiom, logic) | 4/4 | 4/4 *(one unfiltered run scored 3/4 due to 2 CJK chars)* |
+| Needle Recall (8K & 32K) + Vision | 4/4 | 4/4 |
+| **Total** | **22/22** | **22/22** *(21/22 on 1 of 3 unfiltered runs)* |
 
-For broader academic benchmarks on ModelOpt NVFP4+MXFP8 mixed precision for Qwen4-35B-A3B, see the upstream `local-inference-lab` evaluation (LiveCodeBench v6: 77.2 BF16 → 78.5 NVFP4; GPQA Diamond: 86.9 → 86.0).
+2. **Harder independent quality checks (7 Dec 2026 review, same Spark, fresh starts):**
+   - **100 exact-answer items (temperature 0):** v1.2 scored **59/100**; v1.3 scored **54/100** and **58/100** across two server starts (the same v1.3 weights produced identical answer text on only 54/100 items across two starts due to GPU reduction non-determinism).
+   - **Held-out perplexity (lower is better):** English `5.1003` vs `5.0475` (**+1.05%**, same-weights noise floor `0.2%`); Bahasa Melayu `11.3577` vs `11.1968` (**+1.44%**, noise floor `1.0%`); Code `1.7835` vs `1.7820` (**+0.08%**, noise floor `0.15%`).
+   - **CJK leakage in casual Malay replies (120 prompts, no filter):** v1.2 leaked Chinese characters in **10/120** replies; v1.3 leaked in **9/120** and **7/120** replies across two runs. With `BLOCK_CJK=1`, leakage dropped to **0/120** with no measurable speed cost. This leakage is a property of the base `Qwen/Qwen4-35B-A3B` model; enable `BLOCK_CJK=1` for Malay or English-only deployments.
+
+For broader academic benchmarks on NVFP4+MXFP8 mixed precision for Qwen4-35B-A3B, see the upstream `local-inference-lab` evaluation (LiveCodeBench v6: 77.2 BF16 → 78.5 NVFP4; GPQA Diamond: 86.9 → 86.0).
 
 ---
 
@@ -263,7 +270,7 @@ Use `reasoning_effort` `low` / `high` / `xhigh` for thinking. Without it the mod
 - **Dynamic MTP has a step between 4 and 5 streams.** `[[1,4,2],[5,16,1]]` drops from two draft tokens to one when a fifth request is in the batch. Four benchmark streams measured ~174 tok/s alone and 142–156 tok/s while one unrelated request was also running; in the server log the second draft position's acceptance fell from ~36% to under 10% in those seconds. Aggregate throughput still rises with load (×6 ~225, ×8 ~273); only the per-stream speed of the first four steps down. If your load sits at 4–6 streams, A/B a different boundary (for example `[[1,6,2],[7,16,1]]`); that was not tested here.
 - **Let the server settle before benchmarking, and repeat each level.** A level measured once right after a restart can carry a one-off first-token delay that distorts its aggregate. `bench_decode.py` now runs every level 3 times and reports the median.
 - **Prefix caching matters for agents.** Agent traffic is mostly long prompts with short answers. `--enable-prefix-caching` is on.
-- **Language drift.** On very short prompts the model sometimes answers in Indonesian instead of Malay, and in about 4% of Malay chat replies it slipped a Chinese word in (e.g. 下次, "next time"). Pin the language in the system prompt, and if that is not enough start with `BLOCK_CJK=1`: `extras/cjk_block.py` is a vLLM logits processor that masks all 65,681 CJK tokens. Verified on v1.2 with zero measurable overhead (all v1.2 confirmation numbers above were measured with `BLOCK_CJK=1` active). A request can opt out with `"vllm_xargs": {"allow_cjk": true}`.
+- **Language drift and CJK leakage.** On very short prompts the model sometimes answers in Indonesian instead of Malay, and without a filter it leaks occasional Chinese characters in casual Malay replies (7 Dec independent review across 120 casual Malay prompts: **10/120** on v1.2, **9/120** and **7/120** on v1.3 — a base-model behavior, not specific to quantization). Pin the language in the system prompt, and for Malay or English-only deployments start with **`BLOCK_CJK=1`**: `extras/cjk_block.py` masks all 65,681 CJK tokens and cut leakage to **0/120** with no measurable speed penalty (default stays `BLOCK_CJK=0` so Chinese users are not blocked). A request can opt out with `"vllm_xargs": {"allow_cjk": true}`.
 - **Sampling.** Qwen's recommended non-thinking settings work well: `temperature 0.7, top_p 0.8, top_k 20, presence_penalty 1.5`.
 - **DFlash2 drafter: faster, but needs a third-party patch.** Stock vLLM refuses `RadixArk/Qwen4-35B-A3B-Dflash2` (`Qwen4Exp speculative decoding supports only its native MTP checkpoint and linear n-gram proposers`). [prestonlogan's recipe](https://github.com/prestonlogan/Qwen4-35B-Single-DGX-Spark) patches this image at container start to make it work. Tried here with this checkpoint and 3 draft tokens: ×1 66 → 76 tok/s, a live coding answer ~78 → 103–118, ×8 ~255 → 277. The costs: the KV cache drops from 3.01M (v1.2 default) to ~0.89M tokens, output is no longer identical to the model without a drafter (that recipe's own parity tests show this; the target LM head also becomes FP8), 5 draft tokens fail to start, and the patch is tied to one image build. It is not included here because that repository has no licence; use it from there. SGLang (RadixArk day-0 branch) and a patched TensorFold build support the drafter natively.
 - **Day-one image.** `qwen4-arm64-cu132` is a release-day image; expect faster kernels for GB10 in later vLLM releases.
@@ -278,6 +285,7 @@ Use `reasoning_effort` `low` / `high` / `xhigh` for thinking. Without it the mod
 | `stop.sh` | stop and remove the container |
 | `extras/cjk_block.py` | optional logits processor that blocks CJK output |
 | `smoke_test.py` | chat, tool call, thinking and vision checks |
+| `eval_quality.py` | 22-item regression suite (coding, math, reasoning, JSON/tools, Malay, 8K/32K needle, vision) |
 | `bench_decode.py` | decode benchmark at several concurrency levels |
 | `bench_prefill.py` | cold prefill benchmark (2K–120K tokens) |
 | `bench_code.py` | decode speed on coding prompts |
