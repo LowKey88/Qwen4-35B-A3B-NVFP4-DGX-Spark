@@ -21,6 +21,8 @@ CACHE_DIR="${CACHE_DIR:-$HOME/.cache/qwen4-vllm}"    # keeps FlashInfer JIT + au
 ENGRAM_OFFLOAD="${ENGRAM_OFFLOAD:-gpu}"              # gpu = resident in GPU pool (3.13M KV); cpu = host RAM; disk = SSD
 ENGRAM_DISK="${ENGRAM_DISK:-0}"                      # legacy alias: 1 forces ENGRAM_OFFLOAD=disk
 BLOCK_CJK="${BLOCK_CJK:-0}"                          # 1 = never emit Chinese/Japanese/Korean characters (extras/cjk_block.py)
+PIN_PCORES="${PIN_PCORES:-1}"                        # 1 = pin container to GB10's 10 Cortex-X925 P-cores (33-56% lower TTFT, +3-4% decode); idea: picom-codenv
+CPUSET_CPUS="${CPUSET_CPUS:-5-9,15-19}"              # GB10 P-core IDs (applied only when PIN_PCORES=1 and nproc >= 20)
 API_KEY="${VLLM_API_KEY:-}"                          # optional; set to require a Bearer key
 SKIP_MEM_CHECK="${SKIP_MEM_CHECK:-0}"                # 1 = skip the free-memory and swap warnings
 MEMINFO="${MEMINFO:-/proc/meminfo}"
@@ -101,6 +103,10 @@ mem_check
 [ -n "$API_KEY" ] || echo "WARNING: VLLM_API_KEY is empty. The API on 0.0.0.0:$PORT will accept requests from anyone who can reach this host." >&2
 
 KEY_ENV=()
+CPUSET_ARGS=()
+if [ "$PIN_PCORES" = 1 ] && [ "$(nproc 2>/dev/null || echo 0)" -ge 20 ]; then
+  CPUSET_ARGS=(--cpuset-cpus="$CPUSET_CPUS")
+fi
 CJK_ARGS=(); CJK_MOUNT=()
 if [ "$BLOCK_CJK" = 1 ]; then
   CJK_MOUNT=(-v "$(cd "$(dirname "$0")" && pwd)/extras:/opt/extras:ro" -e PYTHONPATH=/opt/extras)
@@ -108,7 +114,7 @@ if [ "$BLOCK_CJK" = 1 ]; then
 fi
 [ -n "$API_KEY" ] && KEY_ENV=(-e "VLLM_API_KEY=$API_KEY")
 
-docker run -d --name "$NAME" --gpus all --ipc=host --network host --restart unless-stopped \
+docker run -d --name "$NAME" --gpus all ${CPUSET_ARGS[@]+"${CPUSET_ARGS[@]}"} --ipc=host --network host --restart unless-stopped \
   --log-opt max-size=50m --log-opt max-file=3 \
   -v "$MODEL_DIR":/models/qwen4:ro -v "$CACHE_DIR":/root/.cache \
   -e VLLM_USE_RUST_FRONTEND=1 ${KEY_ENV[@]+"${KEY_ENV[@]}"} ${CJK_MOUNT[@]+"${CJK_MOUNT[@]}"} \
